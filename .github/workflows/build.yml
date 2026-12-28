@@ -1,0 +1,21 @@
+name: Fabriquer Feditor
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - run: git apply feditor-trottoirs.patch
+      - run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install glfw3 imgui --triplet x64-windows
+      - run: |
+          set VCPKG_ROOT=%VCPKG_INSTALLATION_ROOT%
+          call build.bat
+        shell: cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Feditor-trottoirs
+          path: build/Release
