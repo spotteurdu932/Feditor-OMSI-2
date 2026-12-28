@@ -10,7 +10,7 @@ jobs:
           submodules: true
       - run: git apply feditor-trottoirs.patch
       - run: |
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install glfw3 imgui --triplet x64-windows
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install glfw3 "imgui[dx12-binding,glfw-binding]" --triplet x64-windows
       - run: |
           set VCPKG_ROOT=%VCPKG_INSTALLATION_ROOT%
           call build.bat
