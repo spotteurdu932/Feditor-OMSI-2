@@ -1,0 +1,86 @@
+diff --git a/src/routegen/graph.cpp b/src/routegen/graph.cpp
+index 5d46770..afb134a 100644
+--- a/src/routegen/graph.cpp
++++ b/src/routegen/graph.cpp
+@@ -86,9 +86,40 @@ int surface_of(const Tags& t) {
+ 
+ // "feditor:cycle" (apply_edits): 0 none, 1 left, 2 right, 3 both, looking along the way's nodes
+ int cycle_of(const Tags& t) { return (std::clamp)(std::atoi(tag(t, "feditor:cycle").c_str()), 0, 3); }
++// left and right change places: "sidewalk:left", "parking:right", "sidewalk=left"
++void turn_sides(Tags& t) {
++    for (auto& [k, v] : t) {
++        if (const auto l = k.find(":left"); l != std::string::npos) k.replace(l, 5, ":right");
++        else if (const auto r = k.find(":right"); r != std::string::npos) k.replace(r, 6, ":left");
++        if (k == "sidewalk" && (v == "left" || v == "right")) v = v == "left" ? "right" : "left";
++    }
++}
+ void turn_cycle(Tags& t) { // the way is looked at from its other end
+     for (auto& [k, v] : t)
+         if (k == "feditor:cycle" && (v == "1" || v == "2")) v = v == "1" ? "2" : "1";
++    turn_sides(t);
++}
++
++// The sidewalk of each side in decimetres, as OpenStreetMap tells it; `usual` where it says nothing.
++std::pair<int, int> sidewalks_of(const Tags& t, int usual, bool motorway) {
++    if (motorway) return {0, 0};
++    const std::string& sw = tag(t, "sidewalk");
++    const auto side = [&](const char* name, bool shut) {
++        const std::string own = std::string("sidewalk:") + name;
++        std::string v = tag(t, own.c_str());
++        if (v.empty()) v = tag(t, "sidewalk:both");
++        int dm = shut ? 0 : usual;
++        if (v == "no" || v == "none") dm = 0;
++        else if (v == "yes" || v == "separate") dm = usual > 0 ? usual : 30;
++        if (dm == 0) return 0;
++        for (const std::string& k : {own + ":width", std::string("sidewalk:both:width"), std::string("sidewalk:width")}) {
++            const double w = std::atof(tag(t, k.c_str()).c_str());
++            if (w >= 0.5 && w <= 10) return (std::clamp)(static_cast<int>(w * 2 + 0.5) * 5, 10, 60); // (half metres: fewer .sli)
++        }
++        return dm;
++    };
++    const bool none = sw == "no" || sw == "none";
++    return {side("left", none || sw == "right"), side("right", none || sw == "left")};
+ }
+ 
+ // A one-way street with a bus lane the other way (Italy's "corsia preferenziale" against the traffic) has two ways to go:
+@@ -219,12 +250,10 @@ RoadClass classify(const Edge& e, bool left_hand) {
+         c.park_l_dm = left_hand ? 25 : 8;
+         c.park_r_dm = left_hand ? 8 : 25;
+     }
+-    const std::string& sw = tag(e.tags, "sidewalk");
+-    int side = c.rank == 3 || sw == "no" || sw == "none" ? 0 : c.rank == 2 ? 35 : 30;
+-    if (link && sw.empty()) side = 0;
+-    if (e.highway == "service") side = 0;
+-    c.side_l_dm = c.side_r_dm = side;
+-    if (e.roundabout) (left_hand ? c.side_r_dm : c.side_l_dm) = (std::min)(side, 10); // (its island: a kerb)
++    int side = c.rank == 2 ? 35 : 30;
++    if ((link && tag(e.tags, "sidewalk").empty()) || e.highway == "service") side = 0;
++    std::tie(c.side_l_dm, c.side_r_dm) = sidewalks_of(e.tags, side, c.rank == 3);
++    if (e.roundabout) (left_hand ? c.side_r_dm : c.side_l_dm) = (std::min)((left_hand ? c.side_r_dm : c.side_l_dm), 10); // (its island: a kerb)
+     c.bus_lane = e.highway == "busway" || e.highway == "bus_guideway"; // (its lanes: no cars, see inst())
+     if (c.bus_lane) c.park_l_dm = c.park_r_dm = c.side_l_dm = c.side_r_dm = 0;
+     if (c.bus_lane) c.side_l_dm = c.side_r_dm = 3; // (the kerb that keeps the cars out)
+@@ -1167,6 +1196,7 @@ static std::vector<Ring> find_rings(std::vector<Edge>& edges, bool left_hand) {
+             if (e.on_route) continue; // (a line may go round it the other way)
+             std::reverse(e.osm.begin(), e.osm.end());
+             std::reverse(e.pts.begin(), e.pts.end());
++            turn_cycle(e.tags);
+         }
+         e.roundabout = e.oneway = true;
+         V2d m{};
+@@ -1811,6 +1841,7 @@ Network build_network(const OsmData& d,
+         }
+         if (contra_of(ne.tags) != contra_of(nb.tags)) continue;
+         if (cycle_of(ne.tags) != cycle_of(nb.tags)) continue; // (its bike lane begins or ends here)
++        if (sidewalks_of(ne.tags, 30, false) != sidewalks_of(nb.tags, 30, false)) continue; // (a sidewalk begins, ends or widens)
+         if (ne.osm.front() == nb.osm.back()) { // (a closed ring stays two halves, a loop to turn round in is one)
+             auto p = ne.pts;
+             p.insert(p.end(), nb.pts.begin() + 1, nb.pts.end());
+@@ -1857,6 +1888,7 @@ Network build_network(const OsmData& d,
+                     std::reverse(e.osm.begin(), e.osm.end());
+                     std::reverse(e.pts.begin(), e.pts.end());
+                     std::swap(e.way_a, e.way_b);
++                    turn_cycle(e.tags);
+                 }
+                 e.oneway = true;
+                 std::erase_if(e.tags, [](const auto& t) { return t.first == "oneway" || t.first.rfind("lanes", 0) == 0 || t.first.rfind("turn", 0) == 0; });
