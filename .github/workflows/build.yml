@@ -10,6 +10,9 @@ jobs:
           submodules: true
       - run: git apply feditor-trottoirs.patch
       - run: |
+          $f = "src/ui/imgui_overlay.cpp"
+          (Get-Content $f) -replace 'TabActive\]','TabSelected]' -replace 'TabUnfocused\]','TabDimmed]' -replace 'TabUnfocusedActive\]','TabDimmedSelected]' | Set-Content $f
+      - run: |
           & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install glfw3 "imgui[dx12-binding,glfw-binding]" --triplet x64-windows
       - run: |
           set VCPKG_ROOT=%VCPKG_INSTALLATION_ROOT%
